@@ -1,0 +1,540 @@
+"use strict";
+
+const SEARCH_URL = "https://geocoding-api.open-meteo.com/v1/search";
+const LOCATION_URL = "https://geocoding-api.open-meteo.com/v1/get";
+const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
+const STORAGE_PREFIX = "my-city-weather:";
+const CACHE_DURATION = 30 * 60 * 1000;
+const CURRENT_FIELDS = [
+  "temperature_2m", "apparent_temperature", "relative_humidity_2m",
+  "wind_speed_10m", "weather_code", "is_day",
+];
+const DAILY_FIELDS = [
+  "weather_code", "temperature_2m_max", "temperature_2m_min",
+  "precipitation_probability_max",
+];
+const WEATHER_GROUPS = [
+  { codes: [0], label: { fa: "صاف", en: "Clear" }, icon: "☀️", nightIcon: "🌙" },
+  { codes: [1, 2], label: { fa: "کمی ابری", en: "Partly cloudy" }, icon: "🌤️" },
+  { codes: [3], label: { fa: "ابری", en: "Cloudy" }, icon: "☁️" },
+  { codes: [45, 48], label: { fa: "مه", en: "Fog" }, icon: "🌫️" },
+  { codes: [51, 53, 55, 56, 57], label: { fa: "نم‌نم باران", en: "Drizzle" }, icon: "🌦️" },
+  { codes: [61, 63, 65, 66, 67], label: { fa: "باران", en: "Rain" }, icon: "🌧️" },
+  { codes: [71, 73, 75, 77], label: { fa: "برف", en: "Snow" }, icon: "❄️" },
+  { codes: [80, 81, 82], label: { fa: "رگبار باران", en: "Rain showers" }, icon: "🌧️" },
+  { codes: [85, 86], label: { fa: "رگبار برف", en: "Snow showers" }, icon: "🌨️" },
+  { codes: [95, 96, 99], label: { fa: "رعد و برق", en: "Thunderstorms" }, icon: "⛈️" },
+];
+const UNKNOWN_WEATHER = { label: { fa: "نامشخص", en: "Unknown" }, icon: "❔" };
+
+// Keep interface copy, messages, and data labels in the selected language.
+const COPY = {
+  fa: {
+    brand: "وب سایت اب و هوا",
+    searchTitle: "هوای کدام شهر؟",
+    intro: "وضعیت فعلی هوا و پیش‌بینی هفت‌روزه",
+    cityLabel: "نام شهر",
+    placeholder: "مثلاً تبریز یا Tabriz",
+    language: "زبان رابط",
+    search: "جست‌وجو",
+    busy: "در حال دریافت…",
+    recent: "شهرهای اخیر",
+    chooseCity: "شهر مورد نظر را انتخاب کنید",
+    empty: "برای دیدن وضعیت هوا، نام شهر را جست‌وجو کنید.",
+    current: "هوای فعلی",
+    feelsLike: "دمای احساسی",
+    humidity: "رطوبت",
+    wind: "سرعت باد",
+    forecast: "پیش‌بینی هفت‌روزه",
+    high: "بیشینه",
+    low: "کمینه",
+    rain: "احتمال بارش",
+    today: "امروز",
+    attribution: "داده‌های هواشناسی از",
+    missingRegion: "استان نامشخص",
+    missingCountry: "کشور نامشخص",
+    windUnit: "کیلومتر بر ساعت",
+    percent: "٪",
+    separator: "، ",
+    cache: "از حافظهٔ موقت",
+    stale: "دادهٔ قدیمی",
+    minutesAgo: "دقیقه پیش",
+    fetchingWeather: "در حال دریافت وضعیت هوا…",
+    weatherError: "دریافت وضعیت هوا ممکن نشد. دوباره تلاش کنید.",
+    emptyQuery: "نام شهر را وارد کنید.",
+    searching: "در حال جست‌وجوی شهر…",
+    noResults: "شهری با این نام پیدا نشد.",
+    searchError: "جست‌وجوی شهر ممکن نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
+    fahrenheit: "نمایش دما بر حسب فارنهایت",
+  },
+  en: {
+    brand: "Weather Website",
+    searchTitle: "Which city's weather?",
+    intro: "Current conditions and a seven-day forecast",
+    cityLabel: "City name",
+    placeholder: "e.g. Tabriz or تبریز",
+    language: "Interface language",
+    search: "Search",
+    busy: "Loading…",
+    recent: "Recent cities",
+    chooseCity: "Choose a city",
+    empty: "Search for a city to see its weather.",
+    current: "Current conditions",
+    feelsLike: "Feels like",
+    humidity: "Humidity",
+    wind: "Wind speed",
+    forecast: "Seven-day forecast",
+    high: "High",
+    low: "Low",
+    rain: "Chance of rain",
+    today: "Today",
+    attribution: "Weather data by",
+    missingRegion: "Unknown region",
+    missingCountry: "Unknown country",
+    windUnit: "km/h",
+    percent: "%",
+    separator: ", ",
+    cache: "From cache",
+    stale: "Older data",
+    minutesAgo: "min ago",
+    fetchingWeather: "Fetching the forecast…",
+    weatherError: "Weather data is unavailable. Please try again.",
+    emptyQuery: "Enter a city name.",
+    searching: "Searching for cities…",
+    noResults: "No city found with that name.",
+    searchError: "City search failed. Check your connection and try again.",
+    fahrenheit: "Show temperatures in Fahrenheit",
+  },
+};
+const form = document.getElementById("search-form");
+const cityInput = document.getElementById("city");
+const searchButton = document.getElementById("search-button");
+const message = document.getElementById("message");
+const choices = document.getElementById("choices");
+const cityList = document.getElementById("city-list");
+const recent = document.getElementById("recent");
+const recentList = document.getElementById("recent-list");
+const unitToggle = document.getElementById("unit-toggle");
+const languagePicker = document.getElementById("language-picker");
+const emptyCard = document.getElementById("empty-card");
+const weather = document.getElementById("weather");
+const currentCard = document.getElementById("current-card");
+const cityTitle = document.getElementById("city-title");
+const dataSource = document.getElementById("data-source");
+const forecastDays = document.getElementById("forecast-days");
+const dayTemplate = document.getElementById("day-template");
+
+let unit = readStorage("unit") === "F" ? "F" : "C";
+const savedHistory = readStorage("recent");
+let recentCities = Array.isArray(savedHistory) ? savedHistory.filter(isCity).slice(0, 5) : [];
+let language = readStorage("language") === "en" ? "en" : "fa";
+let copy = COPY[language];
+let number;
+let weekday;
+let busy = false;
+let activeMessage = "";
+let displayedWeather = null;
+let searchResults = [];
+const placeLabels = new Map();
+const pendingLabels = new Set();
+
+// Treat invalid or unavailable localStorage data as a cache miss.
+function readStorage(key) {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_PREFIX + key));
+  } catch {
+    return null;
+  }
+}
+
+// Keep displaying data even when the browser cannot save it.
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+  } catch {
+    // Storage may be blocked or full.
+  }
+}
+
+// A usable city needs a name and numeric coordinates.
+function isCity(city) {
+  return typeof city?.name === "string" &&
+    Number.isFinite(city.latitude) && Number.isFinite(city.longitude);
+}
+
+// Use coordinates so different spellings share the same forecast cache.
+function cityKey(city) {
+  return `${city.latitude},${city.longitude}`;
+}
+
+// Encode GET parameters and reject unsuccessful HTTP responses.
+async function requestJSON(endpoint, params) {
+  const url = new URL(endpoint);
+  url.search = new URLSearchParams(params);
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return await response.json();
+}
+
+// Validate current conditions and the seven daily entries before use.
+function isForecast(data) {
+  return Boolean(data?.current && Array.isArray(data.daily?.time) &&
+    data.daily.time.length >= 7 &&
+    data.daily.time.slice(0, 7).every(date => typeof date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))) &&
+    DAILY_FIELDS.every(field => Array.isArray(data.daily[field]) && data.daily[field].length >= 7));
+}
+
+// Show status and error messages in the page’s live region.
+function showMessage(key = "", isError = false) {
+  activeMessage = key;
+  message.textContent = copy[key] ?? "";
+  message.dataset.error = String(isError);
+}
+
+// Block duplicate searches and city selections while a request runs.
+function setBusy(value) {
+  busy = value;
+  searchButton.disabled = value;
+  searchButton.textContent = copy[value ? "busy" : "search"];
+  emptyCard.hidden = value || !weather.hidden || !choices.hidden;
+  for (const button of document.querySelectorAll("#recent-list button, #city-list button")) {
+    button.disabled = value;
+  }
+}
+
+// Key translations by ID to distinguish cities with the same name.
+function placeKey(city, locale) {
+  return `${city.id}:${locale}`;
+}
+
+// Use the localized location when it is available.
+function placeName(city) {
+  return placeLabels.get(placeKey(city, language)) ?? city;
+}
+
+// Isolate each name so it keeps its own direction within the page's reading order.
+function writeLocationParts(element, parts) {
+  const fragment = document.createDocumentFragment();
+  for (const part of parts) {
+    if (fragment.hasChildNodes()) fragment.append(copy.separator);
+    const name = document.createElement("bdi");
+    name.textContent = part;
+    fragment.append(name);
+  }
+  element.replaceChildren(fragment);
+}
+
+// Resolve the names of existing locations by ID in the active language.
+async function localizePlaces() {
+  const targetLanguage = language;
+  const visibleResults = choices.hidden ? [] : searchResults;
+  const visibleCity = !weather.hidden && displayedWeather ? [displayedWeather.city] : [];
+  const cities = [...recentCities, ...visibleResults, ...visibleCity];
+  // Deduplicate pending lookups and retain the original name as a fallback.
+  const translations = cities.map(async city => {
+    const key = placeKey(city, targetLanguage);
+    if (!Number.isInteger(city.id) || (city.locale ?? "fa") === targetLanguage ||
+        placeLabels.has(key) || pendingLabels.has(key)) return;
+
+    pendingLabels.add(key);
+    try {
+      const translated = await requestJSON(LOCATION_URL, { id: city.id, language: targetLanguage });
+      if (typeof translated?.name === "string") {
+        placeLabels.set(key, translated);
+        if (language === targetLanguage) updatePlaceLabels();
+      }
+    } catch {
+      // Keep the original name when a translation is unavailable.
+    } finally {
+      pendingLabels.delete(key);
+    }
+  });
+  await Promise.all(translations);
+}
+
+// Update labels in place without moving keyboard focus.
+function updatePlaceLabels() {
+  for (const [list, cities, fullLabel] of [[recentList, recentCities, false], [cityList, searchResults, true]]) {
+    if (list === cityList && choices.hidden) continue;
+    for (const [index, button] of [...list.querySelectorAll("button")].entries()) {
+      writeCityButtonLabel(button, cities[index], fullLabel);
+    }
+  }
+  if (displayedWeather && !weather.hidden) writeCityTitle(displayedWeather.city);
+}
+
+// Set each city button’s visible text and full location label.
+function writeCityButtonLabel(button, city, fullLabel) {
+  const place = placeName(city);
+  const parts = [place.name, place.admin1 || city.admin1 || copy.missingRegion,
+    place.country || city.country || copy.missingCountry];
+  writeLocationParts(button, fullLabel ? parts : [place.name]);
+  button.title = parts.join(copy.separator);
+  if (!fullLabel) button.setAttribute("aria-label", button.title);
+}
+
+// Show the city, region, and country in the current weather card.
+function writeCityTitle(city) {
+  const place = placeName(city);
+  const parts = [place.name, place.admin1 || city.admin1, place.country || city.country];
+  writeLocationParts(cityTitle, parts.filter(Boolean));
+}
+
+// Build city choices as keyboard-accessible buttons with text-only labels.
+function renderCityButtons(list, cities, fullLabel) {
+  list.replaceChildren();
+  for (const city of cities) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    writeCityButtonLabel(button, city, fullLabel);
+    button.disabled = busy;
+    // The coordinates are already available, so selection can load the forecast.
+    button.addEventListener("click", () => openCity(city));
+    item.append(button);
+    list.append(item);
+  }
+}
+
+// Move the viewed city to the front and keep at most five unique cities.
+function rememberCity(city) {
+  recentCities = [city, ...recentCities.filter(entry => cityKey(entry) !== cityKey(city))].slice(0, 5);
+  writeStorage("recent", recentCities);
+  renderCityButtons(recentList, recentCities, false);
+  recent.hidden = false;
+}
+
+// Share one weather-code mapping between current and daily conditions.
+function weatherInfo(code) {
+  return WEATHER_GROUPS.find(group => group.codes.includes(code)) ?? UNKNOWN_WEATHER;
+}
+
+// Store Celsius values and convert only for display.
+function temperature(value) {
+  if (!Number.isFinite(value)) return "—";
+  const converted = unit === "F" ? value * 9 / 5 + 32 : value;
+  const symbol = unit === "F" ? "F" : "C";
+  return `${number.format(converted)}\u00a0°${symbol}`;
+}
+
+// Show a dash for missing readings so they cannot be mistaken for zero.
+function measurement(value, symbol) {
+  return Number.isFinite(value) ? `${number.format(value)} ${symbol}` : "—";
+}
+
+// Use the same index across the API’s parallel daily arrays.
+function renderForecast(daily) {
+  forecastDays.replaceChildren();
+  for (const [index, date] of daily.time.slice(0, 7).entries()) {
+    const card = dayTemplate.content.cloneNode(true);
+    const info = weatherInfo(daily.weather_code[index]);
+    // Format date-only values in UTC to preserve the city’s calendar day.
+    card.querySelector(".day-name").textContent = index === 0 ? copy.today : weekday.format(new Date(date));
+    const icon = card.querySelector(".day-icon");
+    icon.textContent = info.icon;
+    icon.setAttribute("aria-label", info.label[language]);
+    translateText(card);
+    card.querySelector(".day-high").textContent = temperature(daily.temperature_2m_max[index]);
+    card.querySelector(".day-low").textContent = temperature(daily.temperature_2m_min[index]);
+    card.querySelector(".day-rain").textContent = measurement(daily.precipitation_probability_max[index], copy.percent);
+    forecastDays.append(card);
+  }
+}
+
+// Populate current conditions and the seven-day forecast from one response.
+function renderWeather({ city, data, source, fetchedAt }) {
+  const { current, daily } = data;
+  const info = weatherInfo(current.weather_code);
+  const isNight = current.is_day === 0;
+  currentCard.classList.toggle("is-night", isNight);
+  writeCityTitle(city);
+  document.getElementById("current-description").textContent = info.label[language];
+  document.getElementById("current-icon").textContent = isNight ? (info.nightIcon ?? info.icon) : info.icon;
+  document.getElementById("current-temperature").textContent = temperature(current.temperature_2m);
+  document.getElementById("feels-like").textContent = temperature(current.apparent_temperature);
+  document.getElementById("humidity").textContent = measurement(current.relative_humidity_2m, copy.percent);
+  document.getElementById("wind").textContent = measurement(current.wind_speed_10m, copy.windUnit);
+
+  const age = number.format(Math.max(0, Math.floor((Date.now() - fetchedAt) / 60000)));
+  dataSource.textContent = source === "live" ? "" : `${copy[source]} · ${age} ${copy.minutesAgo}`;
+  dataSource.hidden = source === "live";
+  dataSource.dataset.stale = String(source === "stale");
+
+  renderForecast(daily);
+  weather.hidden = false;
+  emptyCard.hidden = true;
+}
+
+// Keep the current response available for unit changes without a new request.
+function showWeather(city, entry, source) {
+  displayedWeather = { city, ...entry, source };
+  renderWeather(displayedWeather);
+  rememberCity(city);
+  if ((city.locale ?? "fa") !== language) void localizePlaces();
+}
+
+// Use fresh cache entries and fall back to older data for the same location on failure.
+async function loadWeather(city) {
+  const key = `forecast:${cityKey(city)}`;
+  const saved = readStorage(key);
+  const cached = Number.isFinite(saved?.fetchedAt) && isForecast(saved.data) ? saved : null;
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+
+  if (age >= 0 && age < CACHE_DURATION) {
+    showWeather(city, cached, "cache");
+    return;
+  }
+
+  showMessage("fetchingWeather");
+  let data;
+  try {
+    data = await requestJSON(FORECAST_URL, {
+      latitude: city.latitude,
+      longitude: city.longitude,
+      current: CURRENT_FIELDS.join(","),
+      daily: DAILY_FIELDS.join(","),
+      timezone: "auto",
+      forecast_days: "7",
+      temperature_unit: "celsius",
+      wind_speed_unit: "kmh",
+    });
+    if (!isForecast(data)) throw new Error("Invalid forecast");
+  } catch {
+    showMessage("weatherError", true);
+    if (cached) showWeather(city, cached, "stale");
+    return;
+  }
+
+  const entry = { data, fetchedAt: Date.now() };
+  writeStorage(key, entry);
+  showMessage();
+  showWeather(city, entry, "live");
+}
+
+// Use the same forecast path for search results and recent cities.
+async function openCity(city) {
+  if (busy) return;
+  setBusy(true);
+  choices.hidden = true;
+  cityInput.value = placeName(city).name;
+  cityInput.removeAttribute("aria-invalid");
+  cityInput.focus();
+  weather.hidden = true;
+  showMessage();
+
+  try {
+    await loadWeather(city);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// Handle zero, one, or multiple search matches without reloading the page.
+async function searchCity(event) {
+  event.preventDefault();
+  if (busy) return;
+  const query = cityInput.value.trim();
+  choices.hidden = true;
+  if (!query) {
+    cityInput.setAttribute("aria-invalid", "true");
+    showMessage("emptyQuery", true);
+    setBusy(false);
+    cityInput.focus();
+    return;
+  }
+
+  cityInput.removeAttribute("aria-invalid");
+  setBusy(true);
+  weather.hidden = true;
+  showMessage("searching");
+  try {
+    const requestedLanguage = language;
+    const data = await requestJSON(SEARCH_URL, { name: query, count: "5", language: requestedLanguage });
+    const cities = Array.isArray(data?.results)
+      ? data.results.filter(isCity).map(city => ({ ...city, locale: requestedLanguage }))
+      : [];
+    searchResults = cities;
+    if (cities.length === 0) {
+      showMessage("noResults", true);
+    } else if (cities.length === 1) {
+      showMessage();
+      await loadWeather(cities[0]);
+    } else {
+      renderCityButtons(cityList, cities, true);
+      choices.hidden = false;
+      showMessage();
+      if (document.activeElement === cityInput || document.activeElement === document.body) {
+        document.getElementById("choices-title").focus();
+      }
+    }
+    if (requestedLanguage !== language) void localizePlaces();
+  } catch {
+    showMessage("searchError", true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// Update the unit control for both visual and assistive displays.
+function updateUnitButton() {
+  unitToggle.setAttribute("aria-pressed", String(unit === "F"));
+  unitToggle.setAttribute("aria-label", copy.fahrenheit);
+}
+
+// Render the current data again in the newly selected unit.
+function toggleUnit() {
+  unit = unit === "C" ? "F" : "C";
+  writeStorage("unit", unit);
+  updateUnitButton();
+  if (displayedWeather && !weather.hidden) renderWeather(displayedWeather);
+}
+
+// Translate static labels in the page or in a cloned forecast card.
+function translateText(root) {
+  for (const element of root.querySelectorAll("[data-text]")) {
+    element.textContent = copy[element.dataset.text];
+  }
+}
+
+// Apply the active language, text direction, and number and date formats.
+function renderLanguage() {
+  copy = COPY[language];
+  const locale = language === "fa" ? "fa-IR" : "en";
+  number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
+  document.documentElement.lang = language;
+  document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
+  document.title = copy.brand;
+  translateText(document);
+  languagePicker.setAttribute("aria-label", copy.language);
+  for (const button of languagePicker.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.language === language));
+  }
+  cityInput.placeholder = copy.placeholder;
+  showMessage(activeMessage, message.dataset.error === "true");
+  setBusy(busy);
+  updateUnitButton();
+  updatePlaceLabels();
+  if (displayedWeather && !weather.hidden) renderWeather(displayedWeather);
+}
+
+// Save the language preference and update the interface without refetching weather.
+function changeLanguage(event) {
+  const selected = event.target.closest("button")?.dataset.language;
+  if (!selected || selected === language) return;
+  language = selected;
+  writeStorage("language", language);
+  renderLanguage();
+  void localizePlaces();
+}
+
+form.addEventListener("submit", searchCity);
+unitToggle.addEventListener("click", toggleUnit);
+languagePicker.addEventListener("click", changeLanguage);
+renderCityButtons(recentList, recentCities, false);
+recent.hidden = recentCities.length === 0;
+renderLanguage();
+void localizePlaces();
