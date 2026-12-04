@@ -50,7 +50,6 @@ const COPY = {
     low: "کمینه",
     rain: "احتمال بارش",
     today: "امروز",
-    attribution: "داده‌های هواشناسی از",
     missingRegion: "استان نامشخص",
     missingCountry: "کشور نامشخص",
     windUnit: "کیلومتر بر ساعت",
@@ -80,7 +79,7 @@ const COPY = {
     chooseCity: "Choose a city",
     empty: "Search for a city to see its weather.",
     current: "Current conditions",
-    feelsLike: "Feels like",
+    feelsLike: "Apparent temperature",
     humidity: "Humidity",
     wind: "Wind speed",
     forecast: "Seven-day forecast",
@@ -88,7 +87,6 @@ const COPY = {
     low: "Low",
     rain: "Chance of rain",
     today: "Today",
-    attribution: "Weather data by",
     missingRegion: "Unknown region",
     missingCountry: "Unknown country",
     windUnit: "km/h",
@@ -276,10 +274,10 @@ function writeCityButtonLabel(button, city, fullLabel) {
   if (!fullLabel) button.setAttribute("aria-label", button.title);
 }
 
-// Show the city, region, and country in the current weather card.
+// Show the city and country in the current weather card.
 function writeCityTitle(city) {
   const place = placeName(city);
-  const parts = [place.name, place.admin1 || city.admin1, place.country || city.country];
+  const parts = [place.name, place.country || city.country];
   writeLocationParts(cityTitle, parts.filter(Boolean));
 }
 
@@ -436,7 +434,7 @@ async function openCity(city) {
 async function searchCity(event) {
   event.preventDefault();
   if (busy) return;
-  const query = cityInput.value.trim();
+  const query = cityInput.value.trim().replaceAll("ي", "ی").replaceAll("ك", "ک");
   choices.hidden = true;
   if (!query) {
     cityInput.setAttribute("aria-invalid", "true");
@@ -451,7 +449,8 @@ async function searchCity(event) {
   weather.hidden = true;
   showMessage("searching");
   try {
-    const requestedLanguage = language;
+    // Open-Meteo matches Persian queries against its Persian location index.
+    const requestedLanguage = /\p{Script=Arabic}/u.test(query) ? "fa" : language;
     const data = await requestJSON(SEARCH_URL, { name: query, count: "5", language: requestedLanguage });
     const cities = Array.isArray(data?.results)
       ? data.results.filter(isCity).map(city => ({ ...city, locale: requestedLanguage }))

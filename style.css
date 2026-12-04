@@ -39,6 +39,7 @@ button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .65; }
 a { color: var(--accent); text-underline-offset: .18em; }
 :focus-visible { outline: 3px solid #3560ce; outline-offset: 3px; }
+main { padding-bottom: 24px; }
 .container { width: min(1112px, calc(100% - 36px)); margin-inline: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -76,11 +77,11 @@ a { color: var(--accent); text-underline-offset: .18em; }
 .recent li { min-width: 0; max-width: 100%; }
 .choices { margin-top: 13px; }
 .choices h2 { margin-bottom: 8px; font-size: 1rem; }
-.choices ul { display: flex; flex-wrap: wrap; gap: 6px; }
+.choices ul { display: grid; gap: 6px; }
 .choices li { min-width: 0; max-width: 100%; }
 .recent button, .choices button { max-width: 100%; border: 1px solid #c8d7ee; color: #203d72; background: #fff; overflow-wrap: anywhere; text-align: start; }
 .recent button { padding: 3px 10px; border-radius: 20px; }
-.choices button { padding: 7px 11px; border-radius: 8px; }
+.choices button { width: 100%; padding: 7px 11px; border-radius: 8px; }
 .choices button:hover:not(:disabled), .recent button:hover:not(:disabled) { background: var(--pale); }
 .message:not(:empty) { margin-top: 12px; padding: 7px 11px; border-radius: 8px; background: #e1edff; }
 .message[data-error="true"]:not(:empty) { background: #fff0ea; color: #86351f; }
@@ -130,7 +131,7 @@ a { color: var(--accent); text-underline-offset: .18em; }
 .data-source { margin-top: 10px; font-size: .83rem; }
 .data-source[data-stale="true"] { color: #ffe1a5; }
 
-/* Seven-day forecast cards and weather data attribution. */
+/* Seven-day forecast cards. */
 .forecast { margin-top: 25px; }
 .forecast h2 { font-size: clamp(1.15rem, 3vw, 1.55rem); margin-bottom: 11px; }
 .forecast-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(4px, 1vw, 12px); }
@@ -141,13 +142,13 @@ a { color: var(--accent); text-underline-offset: .18em; }
 .day-metrics { display: grid; gap: 5px; }
 .day-metrics dt { color: var(--muted); font-size: .68rem; overflow-wrap: anywhere; }
 .day-metrics dd { font-size: .83rem; font-weight: 750; overflow-wrap: anywhere; }
-.site-footer { padding-block: 17px 24px; color: var(--muted); font-size: .82rem; }
 
 /* Stack the search form and forecast cards on small screens. */
 @media (width < 760px) {
   .search-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 @media (width < 600px) {
+  main { padding-bottom: 24px; }
   .container { width: calc(100% - 26px); }
   .forecast-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
   .day-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 10px 13px; text-align: start; }
