@@ -27,7 +27,7 @@ const WEATHER_GROUPS = [
 ];
 const UNKNOWN_WEATHER = { label: { fa: "نامشخص", en: "Unknown" }, icon: "❔" };
 
-// Keep interface copy, messages, and data labels in the selected language.
+// both languages use the same keys so labels and messages can change together
 const COPY = {
   fa: {
     brand: "وب سایت اب و هوا",
@@ -136,7 +136,7 @@ let searchResults = [];
 const placeLabels = new Map();
 const pendingLabels = new Set();
 
-// Treat invalid or unavailable localStorage data as a cache miss.
+// return null when saved data is missing, invalid, or blocked by the browser
 function readStorage(key) {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_PREFIX + key));
@@ -145,27 +145,27 @@ function readStorage(key) {
   }
 }
 
-// Keep displaying data even when the browser cannot save it.
+// saving data is optional. The page can still work if storage is unavailable
 function writeStorage(key, value) {
   try {
     localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
   } catch {
-    // Storage may be blocked or full.
+    // storage may be blocked or full
   }
 }
 
-// A usable city needs a name and numeric coordinates.
+// a usable city needs a name and numeric coordinates
 function isCity(city) {
   return typeof city?.name === "string" &&
     Number.isFinite(city.latitude) && Number.isFinite(city.longitude);
 }
 
-// Use coordinates so different spellings share the same forecast cache.
+// use coordinates so different spellings share the same forecast cache
 function cityKey(city) {
   return `${city.latitude},${city.longitude}`;
 }
 
-// Encode GET parameters and reject unsuccessful HTTP responses.
+// give the API 12 seconds to respond and send HTTP errors to the caller
 async function requestJSON(endpoint, params) {
   const url = new URL(endpoint);
   url.search = new URLSearchParams(params);
@@ -176,7 +176,7 @@ async function requestJSON(endpoint, params) {
   return await response.json();
 }
 
-// Validate current conditions and the seven daily entries before use.
+// validate current conditions and the seven daily entries before use
 function isForecast(data) {
   return Boolean(data?.current && Array.isArray(data.daily?.time) &&
     data.daily.time.length >= 7 &&
@@ -185,14 +185,14 @@ function isForecast(data) {
     DAILY_FIELDS.every(field => Array.isArray(data.daily[field]) && data.daily[field].length >= 7));
 }
 
-// Show status and error messages in the page’s live region.
+// keep the message key so it can be translated if the user switches languages
 function showMessage(key = "", isError = false) {
   activeMessage = key;
   message.textContent = copy[key] ?? "";
   message.dataset.error = String(isError);
 }
 
-// Block duplicate searches and city selections while a request runs.
+// block duplicate searches and city selections while a request runs
 function setBusy(value) {
   busy = value;
   searchButton.disabled = value;
@@ -203,17 +203,17 @@ function setBusy(value) {
   }
 }
 
-// Key translations by ID to distinguish cities with the same name.
+// place IDs distinguish cities with the same name, even across languages
 function placeKey(city, locale) {
   return `${city.id}:${locale}`;
 }
 
-// Use the localized location when it is available.
+// use the localized location when it is available
 function placeName(city) {
   return placeLabels.get(placeKey(city, language)) ?? city;
 }
 
-// Isolate each name so it keeps its own direction within the page's reading order.
+// use bdi so a city name in English reads correctly within a Persian address
 function writeLocationParts(element, parts) {
   const fragment = document.createDocumentFragment();
   for (const part of parts) {
@@ -225,13 +225,13 @@ function writeLocationParts(element, parts) {
   element.replaceChildren(fragment);
 }
 
-// Resolve the names of existing locations by ID in the active language.
+// resolve the names of existing locations by ID in the active language
 async function localizePlaces() {
   const targetLanguage = language;
   const visibleResults = choices.hidden ? [] : searchResults;
   const visibleCity = !weather.hidden && displayedWeather ? [displayedWeather.city] : [];
   const cities = [...recentCities, ...visibleResults, ...visibleCity];
-  // Deduplicate pending lookups and retain the original name as a fallback.
+  // the same city can appear in both recent cities and search results
   const translations = cities.map(async city => {
     const key = placeKey(city, targetLanguage);
     if (!Number.isInteger(city.id) || (city.locale ?? "fa") === targetLanguage ||
@@ -245,7 +245,7 @@ async function localizePlaces() {
         if (language === targetLanguage) updatePlaceLabels();
       }
     } catch {
-      // Keep the original name when a translation is unavailable.
+      // keep the original name when a translation is unavailable
     } finally {
       pendingLabels.delete(key);
     }
@@ -253,7 +253,7 @@ async function localizePlaces() {
   await Promise.all(translations);
 }
 
-// Update labels in place without moving keyboard focus.
+// update labels in place without moving keyboard focus
 function updatePlaceLabels() {
   for (const [list, cities, fullLabel] of [[recentList, recentCities, false], [cityList, searchResults, true]]) {
     if (list === cityList && choices.hidden) continue;
@@ -264,7 +264,7 @@ function updatePlaceLabels() {
   if (displayedWeather && !weather.hidden) writeCityTitle(displayedWeather.city);
 }
 
-// Set each city button’s visible text and full location label.
+// set each city button’s visible text and full location label
 function writeCityButtonLabel(button, city, fullLabel) {
   const place = placeName(city);
   const parts = [place.name, place.admin1 || city.admin1 || copy.missingRegion,
@@ -274,14 +274,14 @@ function writeCityButtonLabel(button, city, fullLabel) {
   if (!fullLabel) button.setAttribute("aria-label", button.title);
 }
 
-// Show the city and country in the current weather card.
+// show the city and country in the current weather card
 function writeCityTitle(city) {
   const place = placeName(city);
   const parts = [place.name, place.country || city.country];
   writeLocationParts(cityTitle, parts.filter(Boolean));
 }
 
-// Build city choices as keyboard-accessible buttons with text-only labels.
+// build city choices as keyboard-accessible buttons with text-only labels
 function renderCityButtons(list, cities, fullLabel) {
   list.replaceChildren();
   for (const city of cities) {
@@ -290,14 +290,14 @@ function renderCityButtons(list, cities, fullLabel) {
     button.type = "button";
     writeCityButtonLabel(button, city, fullLabel);
     button.disabled = busy;
-    // The coordinates are already available, so selection can load the forecast.
+    // the coordinates are already available, so selection can load the forecast
     button.addEventListener("click", () => openCity(city));
     item.append(button);
     list.append(item);
   }
 }
 
-// Move the viewed city to the front and keep at most five unique cities.
+// move the viewed city to the front and keep at most five unique cities
 function rememberCity(city) {
   recentCities = [city, ...recentCities.filter(entry => cityKey(entry) !== cityKey(city))].slice(0, 5);
   writeStorage("recent", recentCities);
@@ -305,12 +305,12 @@ function rememberCity(city) {
   recent.hidden = false;
 }
 
-// Share one weather-code mapping between current and daily conditions.
+// share one weather-code mapping between current and daily conditions
 function weatherInfo(code) {
   return WEATHER_GROUPS.find(group => group.codes.includes(code)) ?? UNKNOWN_WEATHER;
 }
 
-// Store Celsius values and convert only for display.
+// store Celsius values and convert only for display
 function temperature(value) {
   if (!Number.isFinite(value)) return "—";
   const converted = unit === "F" ? value * 9 / 5 + 32 : value;
@@ -318,18 +318,18 @@ function temperature(value) {
   return `${number.format(converted)}\u00a0°${symbol}`;
 }
 
-// Show a dash for missing readings so they cannot be mistaken for zero.
+// show a dash for missing readings so they cannot be mistaken for zero
 function measurement(value, symbol) {
   return Number.isFinite(value) ? `${number.format(value)} ${symbol}` : "—";
 }
 
-// Use the same index across the API’s parallel daily arrays.
+// Open-Meteo sends a separate array for each reading, The date index ties them together
 function renderForecast(daily) {
   forecastDays.replaceChildren();
   for (const [index, date] of daily.time.slice(0, 7).entries()) {
     const card = dayTemplate.content.cloneNode(true);
     const info = weatherInfo(daily.weather_code[index]);
-    // Format date-only values in UTC to preserve the city’s calendar day.
+    // use UTC here so the browser cannot shift a date-only value to the previous day
     card.querySelector(".day-name").textContent = index === 0 ? copy.today : weekday.format(new Date(date));
     const icon = card.querySelector(".day-icon");
     icon.textContent = info.icon;
@@ -342,7 +342,7 @@ function renderForecast(daily) {
   }
 }
 
-// Populate current conditions and the seven-day forecast from one response.
+// populate current conditions and the seven-day forecast from one response
 function renderWeather({ city, data, source, fetchedAt }) {
   const { current, daily } = data;
   const info = weatherInfo(current.weather_code);
@@ -366,7 +366,7 @@ function renderWeather({ city, data, source, fetchedAt }) {
   emptyCard.hidden = true;
 }
 
-// Keep the current response available for unit changes without a new request.
+// keep the current response available for unit changes without a new request
 function showWeather(city, entry, source) {
   displayedWeather = { city, ...entry, source };
   renderWeather(displayedWeather);
@@ -374,7 +374,7 @@ function showWeather(city, entry, source) {
   if ((city.locale ?? "fa") !== language) void localizePlaces();
 }
 
-// Use fresh cache entries and fall back to older data for the same location on failure.
+// reuse data for 30 minutes, If a refresh fails, show the older forecast with its age
 async function loadWeather(city) {
   const key = `forecast:${cityKey(city)}`;
   const saved = readStorage(key);
@@ -412,7 +412,7 @@ async function loadWeather(city) {
   showWeather(city, entry, "live");
 }
 
-// Use the same forecast path for search results and recent cities.
+// use the same forecast path for search results and recent cities
 async function openCity(city) {
   if (busy) return;
   setBusy(true);
@@ -430,7 +430,7 @@ async function openCity(city) {
   }
 }
 
-// Handle zero, one, or multiple search matches without reloading the page.
+// open a single match immediately, Ask the user to choose if several cities match
 async function searchCity(event) {
   event.preventDefault();
   if (busy) return;
@@ -449,7 +449,7 @@ async function searchCity(event) {
   weather.hidden = true;
   showMessage("searching");
   try {
-    // Open-Meteo matches Persian queries against its Persian location index.
+    // search Persian names with the Persian API locale even in the English interface
     const requestedLanguage = /\p{Script=Arabic}/u.test(query) ? "fa" : language;
     const data = await requestJSON(SEARCH_URL, { name: query, count: "5", language: requestedLanguage });
     const cities = Array.isArray(data?.results)
@@ -477,13 +477,13 @@ async function searchCity(event) {
   }
 }
 
-// Update the unit control for both visual and assistive displays.
+// keep the pressed state in sync with the Fahrenheit selection
 function updateUnitButton() {
   unitToggle.setAttribute("aria-pressed", String(unit === "F"));
   unitToggle.setAttribute("aria-label", copy.fahrenheit);
 }
 
-// Render the current data again in the newly selected unit.
+// render the current data again in the newly selected unit
 function toggleUnit() {
   unit = unit === "C" ? "F" : "C";
   writeStorage("unit", unit);
@@ -491,14 +491,14 @@ function toggleUnit() {
   if (displayedWeather && !weather.hidden) renderWeather(displayedWeather);
 }
 
-// Translate static labels in the page or in a cloned forecast card.
+// translate static labels in the page or in a cloned forecast card
 function translateText(root) {
   for (const element of root.querySelectorAll("[data-text]")) {
     element.textContent = copy[element.dataset.text];
   }
 }
 
-// Apply the active language, text direction, and number and date formats.
+// apply the active language, text direction, and number and date formats
 function renderLanguage() {
   copy = COPY[language];
   const locale = language === "fa" ? "fa-IR" : "en";
@@ -520,7 +520,7 @@ function renderLanguage() {
   if (displayedWeather && !weather.hidden) renderWeather(displayedWeather);
 }
 
-// Save the language preference and update the interface without refetching weather.
+// switch the interface language and look up place names without reloading the forecast
 function changeLanguage(event) {
   const selected = event.target.closest("button")?.dataset.language;
   if (!selected || selected === language) return;
