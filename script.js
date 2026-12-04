@@ -13,6 +13,14 @@ const DAILY_FIELDS = [
   "weather_code", "temperature_2m_max", "temperature_2m_min",
   "precipitation_probability_max",
 ];
+const PLACE_TYPES = new Map([
+  ["PPLC", { priority: 0, fa: "پایتخت", en: "Capital" }],
+  ["PPLA", { priority: 1, fa: "مرکز استان", en: "Regional capital" }],
+  ["PPLA2", { priority: 2, fa: "مرکز شهرستان", en: "County seat" }],
+  ["PPL", { priority: 3, fa: "سکونتگاه", en: "Populated place" }],
+  ["PPLX", { priority: 4, fa: "بخشی از شهر", en: "Part of a city" }],
+  ["PPLL", { priority: 5, fa: "آبادی کوچک", en: "Small settlement" }],
+]);
 const WEATHER_GROUPS = [
   { codes: [0], label: { fa: "صاف", en: "Clear" }, icon: "☀️", nightIcon: "🌙" },
   { codes: [1, 2], label: { fa: "کمی ابری", en: "Partly cloudy" }, icon: "🌤️" },
@@ -52,6 +60,7 @@ const COPY = {
     today: "امروز",
     missingRegion: "استان نامشخص",
     missingCountry: "کشور نامشخص",
+    unknownPlaceType: "نوع مکان نامشخص",
     windUnit: "کیلومتر بر ساعت",
     percent: "٪",
     separator: "، ",
@@ -89,6 +98,7 @@ const COPY = {
     today: "Today",
     missingRegion: "Unknown region",
     missingCountry: "Unknown country",
+    unknownPlaceType: "Unknown place type",
     windUnit: "km/h",
     percent: "%",
     separator: ", ",
@@ -213,7 +223,25 @@ function placeName(city) {
   return placeLabels.get(placeKey(city, language)) ?? city;
 }
 
-// use bdi so a city name in English reads correctly within a Persian address
+// group identical addresses without moving entries that belong to other places
+function rankSearchResults(cities) {
+  const keys = cities.map(city =>
+    JSON.stringify([displayCityName(city.name), city.admin1 ?? "", city.country ?? ""]));
+  const groups = new Map();
+  for (const [index, city] of cities.entries()) {
+    const key = keys[index];
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(city);
+  }
+  for (const group of groups.values()) {
+    group.sort((first, second) =>
+      (PLACE_TYPES.get(first.feature_code)?.priority ?? PLACE_TYPES.size) -
+      (PLACE_TYPES.get(second.feature_code)?.priority ?? PLACE_TYPES.size));
+  }
+  return keys.map(key => groups.get(key).shift());
+}
+
+// Use bdi so a city name in English reads correctly within a Persian address.
 function writeLocationParts(element, parts) {
   const fragment = document.createDocumentFragment();
   for (const part of parts) {
@@ -255,43 +283,79 @@ async function localizePlaces() {
 
 // update labels in place without moving keyboard focus
 function updatePlaceLabels() {
-  for (const [list, cities, fullLabel] of [[recentList, recentCities, false], [cityList, searchResults, true]]) {
+  for (const [list, cities] of [[recentList, recentCities], [cityList, searchResults]]) {
     if (list === cityList && choices.hidden) continue;
+    const details = locationDetails(cities);
     for (const [index, button] of [...list.querySelectorAll("button")].entries()) {
-      writeCityButtonLabel(button, cities[index], fullLabel);
+      writeCityLabel(button, cities[index], details[index]);
     }
   }
   if (displayedWeather && !weather.hidden) writeCityTitle(displayedWeather.city);
 }
 
-// set each city button’s visible text and full location label
-function writeCityButtonLabel(button, city, fullLabel) {
-  const place = placeName(city);
-  const parts = [place.name, place.admin1 || city.admin1 || copy.missingRegion,
-    place.country || city.country || copy.missingCountry];
-  writeLocationParts(button, fullLabel ? parts : [place.name]);
-  button.title = parts.join(copy.separator);
-  if (!fullLabel) button.setAttribute("aria-label", button.title);
+// remove trailing numeric suffixes from the displayed name
+function displayCityName(name) {
+  return name.replace(/\s+\(\p{Nd}+\)\s*$/u, "");
 }
 
-// show the city and country in the current weather card
-function writeCityTitle(city) {
+// build the visible location label using the best translation currently available
+function cityAddress(city) {
   const place = placeName(city);
-  const parts = [place.name, place.country || city.country];
-  writeLocationParts(cityTitle, parts.filter(Boolean));
+  return [displayCityName(place.name), place.admin1 || city.admin1 || copy.missingRegion,
+    place.country || city.country || copy.missingCountry];
+}
+
+// recheck visible labels after translation because it can introduce or resolve ties
+function locationDetails(cities) {
+  const counts = new Map();
+  const labels = cities.map(city => {
+    const type = PLACE_TYPES.get(city.feature_code)?.[language] ?? (city.feature_code || copy.unknownPlaceType);
+    const key = JSON.stringify([...cityAddress(city), type]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { type, key };
+  });
+  return labels.map(({ type, key }, index) => ({
+    type,
+    showCoordinates: cities[index].showCoordinates === true || counts.get(key) > 1,
+  }));
+}
+
+// use the same address and location details in both lists and the weather card
+function writeCityLabel(element, city, details) {
+  writeLocationParts(element, cityAddress(city));
+
+  const description = document.createElement("span");
+  description.className = "place-detail";
+  writeLocationParts(description, [details.type]);
+  if (details.showCoordinates) {
+    const coordinates = document.createElement("bdi");
+    coordinates.dir = "ltr";
+    coordinates.textContent = `${city.latitude}, ${city.longitude}`;
+    description.append(" · ", coordinates);
+  }
+  element.append(" ", description);
+}
+
+// the selected city is also the first entry in recent cities
+function writeCityTitle(city) {
+  writeCityLabel(cityTitle, city, locationDetails(recentCities)[0]);
 }
 
 // build city choices as keyboard-accessible buttons with text-only labels
-function renderCityButtons(list, cities, fullLabel) {
+function renderCityButtons(list, cities) {
   list.replaceChildren();
-  for (const city of cities) {
+  const details = locationDetails(cities);
+  for (const [index, city] of cities.entries()) {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    writeCityButtonLabel(button, city, fullLabel);
+    writeCityLabel(button, city, details[index]);
     button.disabled = busy;
-    // the coordinates are already available, so selection can load the forecast
-    button.addEventListener("click", () => openCity(city));
+    // Keep coordinates visible after selection if they distinguished this result.
+    button.addEventListener("click", () => {
+      const { showCoordinates } = locationDetails(cities)[index];
+      void openCity({ ...city, showCoordinates });
+    });
     item.append(button);
     list.append(item);
   }
@@ -301,7 +365,7 @@ function renderCityButtons(list, cities, fullLabel) {
 function rememberCity(city) {
   recentCities = [city, ...recentCities.filter(entry => cityKey(entry) !== cityKey(city))].slice(0, 5);
   writeStorage("recent", recentCities);
-  renderCityButtons(recentList, recentCities, false);
+  renderCityButtons(recentList, recentCities);
   recent.hidden = false;
 }
 
@@ -366,15 +430,15 @@ function renderWeather({ city, data, source, fetchedAt }) {
   emptyCard.hidden = true;
 }
 
-// keep the current response available for unit changes without a new request
+// Keep the current response available for unit changes without a new request
 function showWeather(city, entry, source) {
   displayedWeather = { city, ...entry, source };
-  renderWeather(displayedWeather);
   rememberCity(city);
+  renderWeather(displayedWeather);
   if ((city.locale ?? "fa") !== language) void localizePlaces();
 }
 
-// reuse data for 30 minutes, If a refresh fails, show the older forecast with its age
+// reuse data for 30 minutes. If a refresh fails, show the older forecast with its age
 async function loadWeather(city) {
   const key = `forecast:${cityKey(city)}`;
   const saved = readStorage(key);
@@ -417,7 +481,7 @@ async function openCity(city) {
   if (busy) return;
   setBusy(true);
   choices.hidden = true;
-  cityInput.value = placeName(city).name;
+  cityInput.value = displayCityName(placeName(city).name);
   cityInput.removeAttribute("aria-invalid");
   cityInput.focus();
   weather.hidden = true;
@@ -455,14 +519,14 @@ async function searchCity(event) {
     const cities = Array.isArray(data?.results)
       ? data.results.filter(isCity).map(city => ({ ...city, locale: requestedLanguage }))
       : [];
-    searchResults = cities;
+    searchResults = rankSearchResults(cities);
     if (cities.length === 0) {
       showMessage("noResults", true);
     } else if (cities.length === 1) {
       showMessage();
       await loadWeather(cities[0]);
     } else {
-      renderCityButtons(cityList, cities, true);
+      renderCityButtons(cityList, searchResults);
       choices.hidden = false;
       showMessage();
       if (document.activeElement === cityInput || document.activeElement === document.body) {
@@ -533,7 +597,7 @@ function changeLanguage(event) {
 form.addEventListener("submit", searchCity);
 unitToggle.addEventListener("click", toggleUnit);
 languagePicker.addEventListener("click", changeLanguage);
-renderCityButtons(recentList, recentCities, false);
+renderCityButtons(recentList, recentCities);
 recent.hidden = recentCities.length === 0;
 renderLanguage();
 void localizePlaces();
